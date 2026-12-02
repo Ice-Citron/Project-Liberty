@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Two Page Tables</title>
+<style>
+:root{--bg:#fafaf9;--fg:#1c1c1c;--mute:#6b6b6b;--line:#d4d4d0;--a:#1d6fb8;--b:#b8461d;--k:#5b7f3a;--card:#fff}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#161616;--fg:#e8e8e6;--mute:#9a9a96;--line:#3a3a38;--a:#6aaee8;--b:#e8875f;--k:#9cc47a;--card:#1f1f1f}}
+:root[data-theme="dark"]{--bg:#161616;--fg:#e8e8e6;--mute:#9a9a96;--line:#3a3a38;--a:#6aaee8;--b:#e8875f;--k:#9cc47a;--card:#1f1f1f}
+*{box-sizing:border-box}
+body{margin:0;padding:24px 16px;background:var(--bg);color:var(--fg);font:14px/1.45 ui-monospace,SFMono-Regular,Menlo,monospace}
+main{max-width:980px;margin:0 auto}
+h1{font-size:18px;margin:0 0 4px}
+.addr{color:var(--mute);margin-bottom:16px}
+.bits{display:flex;gap:2px;margin:8px 0 20px;flex-wrap:wrap}
+.bits span{padding:4px 8px;border:1px solid var(--line);background:var(--card)}
+.cols{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+@media (max-width:640px){.cols{grid-template-columns:1fr}}
+.p{border:2px solid var(--line);background:var(--card);padding:12px}
+.p.A{border-color:var(--a)}.p.B{border-color:var(--b)}
+.p h2{font-size:15px;margin:0 0 8px}
+.A h2{color:var(--a)}.B h2{color:var(--b)}
+.box{border:1px solid var(--line);padding:6px 8px;margin:4px 0}
+.arrow{color:var(--mute);padding-left:12px}
+.k{color:var(--k)}
+.hl{font-weight:700}
+table{border-collapse:collapse;width:100%;margin-top:4px}
+td{border:1px solid var(--line);padding:3px 6px;vertical-align:top}
+td:first-child{color:var(--mute);white-space:nowrap}
+pre{background:var(--card);border:1px solid var(--line);padding:12px;overflow-x:auto;margin:20px 0 0}
+</style>
+</head>
+<body>
+<main>
+<h1>Two processes, same user address</h1>
+<div class="addr">uaddr = 0xbffff000 (top user stack page)</div>
+
+<div class="bits">
+  <span>bits 31–22 = 0x2ff → <b>PDE[767]</b></span>
+  <span>bits 21–12 = 0x3ff → <b>PTE[1023]</b></span>
+  <span>bits 11–0 = 0x000 → offset</span>
+</div>
+
+<div class="cols">
+  <div class="p A">
+    <h2>Process A</h2>
+    <div class="box">CR3 = 0x0010a000 (A's PD)</div>
+    <div class="arrow">↓ PD[767]</div>
+    <div class="box">PDE = 0x0011b<span class="hl">007</span><br>→ PT at paddr 0x0011b000, flags U|W|P</div>
+    <div class="arrow">↓ PT[1023]</div>
+    <div class="box">PTE = 0x00234<span class="hl">007</span><br>→ frame at paddr 0x00234000</div>
+    <div class="arrow">↓ + offset 0x000</div>
+    <div class="box hl">paddr = 0x00234000</div>
+  </div>
+  <div class="p B">
+    <h2>Process B</h2>
+    <div class="box">CR3 = 0x0010c000 (B's PD)</div>
+    <div class="arrow">↓ PD[767]</div>
+    <div class="box">PDE = 0x0011d<span class="hl">007</span><br>→ PT at paddr 0x0011d000, flags U|W|P</div>
+    <div class="arrow">↓ PT[1023]</div>
+    <div class="box">PTE = 0x00267<span class="hl">007</span><br>→ frame at paddr 0x00267000</div>
+    <div class="arrow">↓ + offset 0x000</div>
+    <div class="box hl">paddr = 0x00267000</div>
+  </div>
+</div>
+
+<table>
+  <tr><td>Same index</td><td>Both use PD[767] and PT[1023].</td></tr>
+  <tr><td>No conflict</td><td>Each process has its own PD. CR3 picks which PD the CPU walks.</td></tr>
+  <tr><td>Switch</td><td><code>process_activate</code> → <code>pagedir_activate (pd)</code> → <code>movl vtop (pd), %cr3</code></td></tr>
+  <tr><td class="k">PD[768..1023]</td><td class="k">Kernel half. Same in A and B: copied from <code>init_page_dir</code> by <code>pagedir_create</code>.</td></tr>
+</table>
+
+<pre>/* Kernel code: uaddr → paddr for process with page directory pd */
+void *kva = pagedir_get_page (pd, uaddr);      /* userprog/pagedir.c */
+  └ pte = lookup_page (pd, uaddr, false);
+      ├ pde = pd + pd_no (uaddr);              /* PD[767]          */
+      ├ pt  = pde_get_pt (*pde);               /* PT (kernel va)   */
+      └ return &pt[pt_no (uaddr)];             /* &PT[1023]        */
+  └ return pte_get_page (*pte) + pg_ofs (uaddr);  /* frame (kernel va) + offset */
+uintptr_t paddr = vtop (kva);                  /* threads/vaddr.h  */
+
+/* Hardware does the same walk itself, starting from CR3. */</pre>
+<p style="color:var(--mute)">Example addresses are made up. The indices are exact.</p>
+</main>
+</body>
+</html>
